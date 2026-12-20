@@ -1,0 +1,54 @@
+# Test-only Windows executable. Keep this branch out of the upstream feature PR.
+name: Windows Sonar test build
+on:
+  push:
+    branches: [test/windows-sonar-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-sonar-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'wesburch/hubdeck'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+      - name: Build Windows test executable
+        working-directory: app
+        run: pnpm tauri build --no-bundle --ci
+      - name: Run Rust library tests
+        run: cargo test --release -p hubdeck --lib
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $exe = 'target/release/hubdeck.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw "Missing test executable: $exe" }
+          "$((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant())  hubdeck.exe" | Set-Content -Encoding ascii -LiteralPath 'target/release/SHA256.txt'
+      - name: Upload test build (not an installer)
+        uses: actions/upload-artifact@v4
+        with:
+          name: hubdeck-windows-sonar-test
+          path: |
+            target/release/hubdeck.exe
+            target/release/SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
